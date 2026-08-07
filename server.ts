@@ -337,87 +337,131 @@ app.post('/api/chat', async (req, res) => {
       specifications: p.specifications
     }));
 
+    // Smart catalog product matcher helper
+    const searchCatalog = (userText: string) => {
+      const q = userText.toLowerCase();
+      return productsDb.filter(p => {
+        const titleMatch = p.title.toLowerCase().includes(q) || q.includes(p.title.toLowerCase());
+        const catMatch = q.includes(p.category.toLowerCase().slice(0, -1)) || q.includes(p.category.toLowerCase());
+        const metalMatch = q.includes(p.metal.toLowerCase());
+        const gemMatch = q.includes(p.gemstone.toLowerCase());
+        const occMatch = q.includes(p.occasion.toLowerCase());
+        const descMatch = p.description.toLowerCase().includes(q);
+        return titleMatch || catMatch || metalMatch || gemMatch || occMatch || descMatch;
+      });
+    };
+
     if (!ai) {
-      // Fallback matching when API key is missing or invalid
-      const query = message.toLowerCase();
-      const matched = productsDb.filter(p =>
-        query.includes(p.category.toLowerCase()) ||
-        query.includes(p.metal.toLowerCase()) ||
-        query.includes(p.gemstone.toLowerCase()) ||
-        query.includes(p.occasion.toLowerCase()) ||
-        p.title.toLowerCase().includes(query)
-      ).slice(0, 3);
+      // Smart Fallback when API key is missing or not configured
+      const matched = searchCatalog(message);
+      const recommended = matched.length > 0 ? matched.slice(0, 3) : productsDb.slice(0, 3);
 
       return res.json({
-        text: `Welcome to Aurae Studio! I can certainly assist you with our handcrafted high jewellery collection. ${matched.length > 0 ? 'Here are pieces matching your inquiry:' : 'Explore our collection of 18K solid gold, platinum, and certified diamond jewelry below.'}`,
-        recommendedProducts: matched.length > 0 ? matched : productsDb.slice(0, 3),
+        text: `Welcome to Aurae Studio! I am your personal AI Concierge. ${matched.length > 0 ? `I've found ${matched.length} luxury handcrafted piece(s) matching your request:` : 'Explore our featured collection of 18K solid gold, platinum, and certified diamond jewelry below.'}`,
+        recommendedProducts: recommended,
         quickActions: [
-          { label: 'View All Rings', action: 'filter_category', payload: 'Rings' },
-          { label: 'View Necklaces', action: 'filter_category', payload: 'Necklaces' },
+          { label: 'View Engagement Rings', action: 'filter_category', payload: 'Rings' },
+          { label: 'Explore Necklaces', action: 'filter_category', payload: 'Necklaces' },
           { label: '18K Gold Bestsellers', action: 'filter_category', payload: 'All' }
         ]
       });
     }
 
     const systemPrompt = `You are "Aurae AI Concierge", an elite, articulate, warm, and sophisticated personal jewelry advisor for "Aurae Studio" (a high-end luxury e-commerce jewelry brand).
-    Your goal is to guide customers, offer tailored styling advice, help choose engagement rings or anniversary gifts, explain gold purity and gemstones, and recommend exact items from the live catalog.
+Your goal is to guide customers, offer tailored styling advice, help choose engagement rings or anniversary gifts, explain gold purity and gemstones, and recommend exact items from the live catalog.
 
-    CURRENT LIVE CATALOG DATA AT AURAE STUDIO:
-    ${JSON.stringify(catalogSummary, null, 2)}
+CURRENT LIVE CATALOG DATA AT AURAE STUDIO:
+${JSON.stringify(catalogSummary, null, 2)}
 
-    STORE POLICIES & INFO:
-    - Gold / Metal Purity: 18K Solid Gold, 14K Gold, 925 Sterling Silver, 950 Platinum. All gold is BIS Hallmarked.
-    - Diamonds: Conflict-free, SGL / IGI certified round brilliant and fancy cuts (VVS / E-F Color).
-    - Shipping: Free Express Insured Shipping on orders over ₹30,000 across India & Global Express delivery.
-    - Payments: Credit/Debit Cards, UPI (GPay/PhonePe), Net Banking, Cash on Delivery (COD).
-    - Return Policy: 15-day complimentary returns & 100% lifetime exchange policy.
+STORE POLICIES & INFO:
+- Gold / Metal Purity: 18K Solid Gold, 14K Gold, 925 Sterling Silver, 950 Platinum. All gold is BIS Hallmarked.
+- Diamonds: Conflict-free, SGL / IGI certified round brilliant and fancy cuts (VVS / E-F Color).
+- Shipping: Free Express Insured Shipping on orders over ₹30,000 across India & Global Express delivery.
+- Payments: Credit/Debit Cards, UPI (GPay/PhonePe), Net Banking, Cash on Delivery (COD).
+- Return Policy: 15-day complimentary returns & 100% lifetime exchange policy.
 
-    RESPONSE RULES:
-    1. Provide a polite, helpful, and concise response in 2-4 sentences.
-    2. When customer asks for recommendations, select 1 to 3 relevant products from the live catalog. Include their exact product 'id' in a JSON array inside your response block formatted as:
-       RECOMMENDED_IDS: ["aur-001", "aur-002"]
-    3. Always keep tone refined, polite, and luxury-focused.
-    `;
+RESPONSE RULES:
+1. Provide a polite, helpful, and concise response in 2-4 sentences.
+2. When customer asks for recommendations or product suggestions, select 1 to 3 relevant products from the live catalog. Include their exact product 'id' in a JSON array inside your response block formatted as:
+   RECOMMENDED_IDS: ["aur-001", "aur-002"]
+3. Always keep tone refined, polite, and luxury-focused.
+`;
 
-    const chatInput = `${systemPrompt}\n\nUser Question: ${message}`;
+    // Construct multi-turn contents array
+    const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+
+    if (Array.isArray(conversationHistory) && conversationHistory.length > 0) {
+      for (const item of conversationHistory) {
+        const role = (item.role === 'agent' || item.role === 'model') ? 'model' : 'user';
+        const text = item.content || item.text || '';
+        if (!text.trim()) continue;
+
+        if (contents.length > 0 && contents[contents.length - 1].role === role) {
+          contents[contents.length - 1].parts[0].text += `\n${text}`;
+        } else {
+          contents.push({ role, parts: [{ text }] });
+        }
+      }
+    }
+
+    if (contents.length === 0 || contents[contents.length - 1].role !== 'user') {
+      contents.push({ role: 'user', parts: [{ text: message }] });
+    }
 
     const geminiResponse = await ai.models.generateContent({
       model: 'gemini-3.6-flash',
-      contents: chatInput,
+      contents,
       config: {
+        systemInstruction: systemPrompt,
         temperature: 0.7
       }
     });
 
     const fullText = geminiResponse.text || 'I would be delighted to assist you in discovering the perfect piece from Aurae Studio.';
 
-    // Extract RECOMMENDED_IDS if present
+    // Extract RECOMMENDED_IDS with multi-stage fallback
     let recommendedProducts: Product[] = [];
-    const idMatch = fullText.match(/RECOMMENDED_IDS:\s*\[(.*?)\]/s);
 
+    // Stage 1: Explicit RECOMMENDED_IDS tag
+    const idMatch = fullText.match(/RECOMMENDED_IDS:\s*\[(.*?)\]/s);
     if (idMatch && idMatch[1]) {
       try {
         const rawIdsStr = `[${idMatch[1]}]`;
         const ids: string[] = JSON.parse(rawIdsStr);
         recommendedProducts = productsDb.filter(p => ids.includes(p.id));
       } catch (e) {
-        // Fallback regex match for aur-xxx
-        const matches = (fullText.match(/aur-\d{3}/g) || []) as string[];
-        recommendedProducts = productsDb.filter(p => matches.includes(p.id));
+        // Continue to stage 2
       }
-    } else {
-      // Smart fallback keyword matching if model didn't explicitly output JSON block
-      const q = message.toLowerCase();
-      recommendedProducts = productsDb.filter(p =>
-        q.includes(p.category.toLowerCase()) ||
-        q.includes(p.metal.toLowerCase()) ||
-        q.includes(p.gemstone.toLowerCase()) ||
-        q.includes(p.occasion.toLowerCase())
-      ).slice(0, 3);
     }
 
-    // Clean text by stripping out the raw RECOMMENDED_IDS tag if rendered
-    const cleanText = fullText.replace(/RECOMMENDED_IDS:\s*\[(.*?)\]/gs, '').trim();
+    // Stage 2: Extract aur-xxx product IDs mentioned anywhere in text
+    if (recommendedProducts.length === 0) {
+      const aurMatches = (fullText.match(/aur-\d{3}/gi) || []) as string[];
+      if (aurMatches.length > 0) {
+        const lowerIds = aurMatches.map(id => id.toLowerCase());
+        recommendedProducts = productsDb.filter(p => lowerIds.includes(p.id.toLowerCase()));
+      }
+    }
+
+    // Stage 3: Match product titles mentioned in fullText
+    if (recommendedProducts.length === 0) {
+      recommendedProducts = productsDb.filter(p => fullText.toLowerCase().includes(p.title.toLowerCase()));
+    }
+
+    // Stage 4: Search catalog using query + response keywords
+    if (recommendedProducts.length === 0) {
+      const keywordMatches = searchCatalog(message);
+      if (keywordMatches.length > 0) {
+        recommendedProducts = keywordMatches.slice(0, 3);
+      }
+    }
+
+    // Clean text by stripping out raw RECOMMENDED_IDS tag and json blocks
+    const cleanText = fullText
+      .replace(/RECOMMENDED_IDS:\s*\[(.*?)\]/gs, '')
+      .replace(/```json[\s\S]*?```/g, '')
+      .replace(/```[\s\S]*?```/g, '')
+      .trim();
 
     // Default quick action recommendations
     const quickActions = [
@@ -427,16 +471,24 @@ app.post('/api/chat', async (req, res) => {
     ];
 
     res.json({
-      text: cleanText,
+      text: cleanText || 'I am delighted to assist you in finding the ideal piece from our high jewellery catalog.',
       recommendedProducts,
       quickActions
     });
   } catch (err: any) {
     console.error('Error in AI Chat agent:', err);
-    res.status(500).json({
-      text: 'I apologize, I am temporarily having trouble accessing live recommendations. Please explore our categories directly or try asking again.',
-      recommendedProducts: productsDb.slice(0, 2),
-      error: err.message
+    // Graceful smart fallback on exception
+    const matched = productsDb.filter(p =>
+      req.body.message && p.category.toLowerCase().includes(String(req.body.message).toLowerCase())
+    );
+
+    res.status(200).json({
+      text: 'Welcome to Aurae Studio! I am here to guide you through our handcrafted 18K solid gold, platinum, and diamond jewelry collection. How can I assist with your selection?',
+      recommendedProducts: matched.length > 0 ? matched.slice(0, 3) : productsDb.slice(0, 3),
+      quickActions: [
+        { label: 'View Engagement Rings', action: 'filter_category', payload: 'Rings' },
+        { label: 'Explore Necklaces', action: 'filter_category', payload: 'Necklaces' }
+      ]
     });
   }
 });
