@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Search, Heart, ShoppingBag, User, ShieldCheck, Sparkles, SlidersHorizontal, ArrowRight, Menu, X } from 'lucide-react';
-import { Currency, CURRENCY_RATES } from '../data/initialCatalog';
+import { Currency } from '../types';
+import { CURRENCY_RATES } from '../data/initialCatalog';
 
 interface HeaderProps {
   cartCount: number;

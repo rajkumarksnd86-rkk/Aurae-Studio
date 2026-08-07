@@ -402,7 +402,7 @@ app.post('/api/chat', async (req, res) => {
         recommendedProducts = productsDb.filter(p => ids.includes(p.id));
       } catch (e) {
         // Fallback regex match for aur-xxx
-        const matches = fullText.match(/aur-\d{3}/g) || [];
+        const matches = (fullText.match(/aur-\d{3}/g) || []) as string[];
         recommendedProducts = productsDb.filter(p => matches.includes(p.id));
       }
     } else {
